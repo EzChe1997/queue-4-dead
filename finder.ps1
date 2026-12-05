@@ -16,17 +16,15 @@ param(
     [string]$Screenshot,
     [string]$TestRules,
     [switch]$Lobbies,
-    [switch]$Audit,
     [string]$View
 )
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$keyFile = Join-Path $here 'apikey.txt'
 # ======================= actualizaciones automaticas =======================
 # La app se fija si hay una version nueva publicada en GitHub. El indice (update.json) va firmado
 # con una clave que solo tiene quien publica: si la firma no coincide, la actualizacion se ignora.
-$AppVersion = 22
+$AppVersion = 23
 $updateBase = 'https://raw.githubusercontent.com/EzChe1997/queue-4-dead/main'   # lo completa publicar.ps1 (https://raw.githubusercontent.com/<usuario>/<repo>/main)
 $updatePublicKey = '<RSAKeyValue><Modulus>3uVFz1ZH9ed0Zun/YcmPi4gk8EALr+R7/DYQY+Fz5NArgRYEo1iNfjNpBUn7G3R0Tliw5DjecmnM0/InLrFLJl2BgMmwJo0VBw4BJ/7qmQm1q7oJoZ0mjI8cgxynbgyhARnQY3i9lVnEGfwB3IOnYhire7XM6iFxui9b5fOd3npzorhJakLqdMdPLBc7BT5VE8E/MfeyhlhusGlKpgsB4QWY3U8WufkkE81E5bziCI1m3RYYUVeoqGukzfujshi2OwV9EBpAIWgDmdZNA3UBDwd6Q0ocq2/EvPfzzNZgNbeQObT+DutokxYEz2e8DlZU0ek46JsxTOFQShlNKoOeHUiXMfjfwUc3j6KqYRNUF1VV9xOzML2W9/+l73r6SnmrPVMItghOEzVivQgZ6gtk3Y901stV4yxTB+RFXO89EFbGYF4C2zhGvdssKxuWibjan9P5D6f/00E6uAb4ehy5MT5Cfj7Iy0Wqo8AmKTOFWOJU8BOjDOu7Odbgi8Xs6dNp</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
 # Los .bat no viajan en las actualizaciones: la v17 rechaza cualquier nombre que no conozca, así que la app
@@ -880,17 +878,16 @@ function Find-Servers([int]$p, [int]$maxPing, [bool]$includeBig, [bool]$hideValv
         try { if (-not $sh.Proc.HasExited) { $sh.Proc.Kill() } } catch {}
     }
     # Vino algo, o hay lista guardada para completar, o Steam no está (error real): seguir
-    if ($listed.Count -or $cached.Count -or (Test-Path $keyFile) -or -not $sh -or ($clientError -and $clientError -notlike 'Steam tardó*')) { break }
+    if ($listed.Count -or $cached.Count -or -not $sh -or ($clientError -and $clientError -notlike 'Steam tardó*')) { break }
     if (((Get-Date) - $listT0).TotalSeconds -gt 35) { break }
     & $OnStatus 'Steam está ocupado con la lista de servidores, reintentando...'
     $until = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $until) { & $tickOfficial; Start-Sleep -Milliseconds 100 }
     }
     $clientShort = $listed.Count -eq 0 -or $listed.Count -lt $cached.Count / 2
-    $hasKey = Test-Path $keyFile
     if (-not $clientShort) {
         try { [IO.File]::WriteAllLines($cacheFile, [string[]]@($listed)) } catch {}
-    } elseif ($cached.Count -and -not $hasKey) {
+    } elseif ($cached.Count) {
         # Steam respondió vacío o cortado: los de la última lista buena también se miden
         $extra = @($cached | Where-Object { $listed.Add($_) })
         for ($i = 0; $i -lt $extra.Count; $i += 40) {
@@ -899,25 +896,8 @@ function Find-Servers([int]$p, [int]$maxPing, [bool]$includeBig, [bool]$hideValv
         }
     }
 
-    # 2) Si el cliente no dio nada (o vino cortado) y hay API key, la Web API completa la lista
-    if ($listed.Count -eq 0 -or ($clientShort -and $hasKey)) {
-        if (-not $hasKey) { throw "No pude pedirle la lista de servidores a Steam: $clientError" }
-        $key = (Get-Content $keyFile -Raw).Trim()
-        $url = "https://api.steampowered.com/IGameServersService/GetServerList/v1/?key=$key&limit=5000&filter=" + [uri]::EscapeDataString('\appid\550\empty\1\notfull\1')
-        $srvList = @((Invoke-RestMethod -Uri $url -TimeoutSec 20).response.servers)
-        # Solo los que el cliente no dio (esos ya se están midiendo)
-        $srvList = @($srvList | Where-Object { $listed.Add([string]$_.addr) })
-        $pre = @($srvList | Where-Object {
-                (Test-GameServer "$($_.gametype)" "$($_.name)" $Game) -and ($_.max_players - $_.players) -ge $p -and
-                # Los competitivos declaran 14-30 lugares para espectadores: el tamano real se mira despues
-                ($includeBig -or $_.max_players -le 8 -or $_.gametype -match 'confogl') -and
-                -not ($hideValve -and $_.name -like 'Valve Left4Dead 2*')
-            } | ForEach-Object { [string]$_.addr })
-        for ($i = 0; $i -lt $pre.Count; $i += 40) {
-            & $OnStatus "Midiendo ping de $($pre.Count) servers versus con lugar..."
-            & $doChunk @($pre[$i..([math]::Min($i + 40, $pre.Count) - 1)]) $wait
-        }
-    }
+    # 2) Ni Steam ni la última lista buena dieron nada
+    if ($listed.Count -eq 0) { throw "No pude pedirle la lista de servidores a Steam: $clientError" }
 
     # 3) Historial y favoritos de Steam (lo que no estaba en la lista pública)
     foreach ($a in (Get-HistoryServers)) { if (-not $listed.Contains($a)) { [void]$hist.Add($a) } }
@@ -991,7 +971,7 @@ function Find-Servers([int]$p, [int]$maxPing, [bool]$includeBig, [bool]$hideValv
 $settingsFile = Join-Path $here 'settings.json'
 
 function Get-Settings {
-    $s = [ordered]@{ Name = $env:USERNAME; Group = ''; Party = 2; MaxPing = 150; Follow = $false; AutoRefresh = $false; Campaigns = @(); ServerType = ''; LobbyType = ''; ModeFilter = $null; HostFilter = $null; IncludeFriendsOnly = $false; IncludeMutations = $false; PreferIdeal = $false; SortMode = ''; FollowKey = 'F5'; View = 'servers'; FollowSteamId = ''; SteamFollow = $false; Share = $true; Favorites = @(); Game = 'versus'; UseApiKey = $true; AutoUpdate = $true; Language = ''; ClientId = [guid]::NewGuid().ToString('N') }
+    $s = [ordered]@{ Name = $env:USERNAME; Group = ''; Party = 2; MaxPing = 150; Follow = $false; AutoRefresh = $false; Campaigns = @(); ServerType = ''; LobbyType = ''; ModeFilter = $null; HostFilter = $null; IncludeFriendsOnly = $false; IncludeMutations = $false; PreferIdeal = $false; SortMode = ''; FollowKey = 'F5'; View = 'servers'; FollowSteamId = ''; SteamFollow = $false; Share = $true; Favorites = @(); Game = 'versus'; AutoUpdate = $true; Language = ''; ClientId = [guid]::NewGuid().ToString('N') }
     if (Test-Path $settingsFile) {
         try {
             $saved = Get-Content $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -1018,11 +998,6 @@ function Get-MySteamId {
         $m = [regex]::Match($text, '"(7656\d{13})"\s*\{[^}]*"MostRecent"\s*"1"')
         if ($m.Success) { return $m.Groups[1].Value }
     }
-    return $null
-}
-
-function Get-ApiKey {
-    if (Test-Path $keyFile) { return (Get-Content $keyFile -Raw).Trim() }
     return $null
 }
 
@@ -1108,33 +1083,6 @@ function Get-SteamAvatars([string[]]$sids) {
         } catch {}
     }
     return $out
-}
-
-if ($Audit) {
-    # Diagnostico: que servers versus quedan afuera de la busqueda y por que (sin filtro de ping)
-    $key = (Get-Content $keyFile -Raw).Trim()
-    $url = "https://api.steampowered.com/IGameServersService/GetServerList/v1/?key=$key&limit=5000&filter=" + [uri]::EscapeDataString('\appid\550\empty\1\notfull\1')
-    $list = @((Invoke-RestMethod -Uri $url -TimeoutSec 30).response.servers)
-    $vs = @($list | Where-Object { $_.gametype -match 'versus' })
-    $infos = @(Invoke-InfoScan @($vs | ForEach-Object { $_.addr }))
-    $got = @{}; foreach ($i in $infos) { $got[$i.Addr] = $i }
-    $silent = @($vs | Where-Object { -not $got.ContainsKey(($_.addr -replace '^([^:]+):', '$1:')) })
-    Write-Host "Versus en la lista: $($vs.Count)  respondieron al ping: $($infos.Count)  no respondieron: $($vs.Count - $infos.Count)"
-    Write-Host "Ping de los que respondieron:"
-    $infos | Group-Object { if ($_.Ping -le 100) { 'a) <=100' } elseif ($_.Ping -le 150) { 'b) 101-150' } elseif ($_.Ping -le 200) { 'c) 151-200' } else { 'd) >200' } } | Sort-Object Name | ForEach-Object { Write-Host "   $($_.Name): $($_.Count)" }
-    $cust = @($infos | Where-Object { $_.Map -notmatch '^c\d+m\d+_' })
-    Write-Host "En mapa custom: $($cust.Count)  (ping <=150: $(@($cust | ? Ping -le 150).Count))"
-    $cust | Sort-Object Ping | Format-Table Ping, Players, MaxPlayers, Map, Name -AutoSize | Out-String -Width 220 | Write-Host
-    $comp = @($infos | Where-Object { $_.Tags -match 'confogl' })
-    Write-Host "Competitivos: $($comp.Count)  (ping <=150: $(@($comp | ? Ping -le 150).Count))"
-    $comp | Where-Object Ping -le 200 | Sort-Object Ping | Format-Table Ping, Players, MaxPlayers, Map, Name -AutoSize | Out-String -Width 220 | Write-Host
-    # Servers sin ninguna etiqueta: preguntarles el modo de juego
-    $untagged = @($list | Where-Object { -not $_.gametype })
-    $modes = Invoke-RulesScan @($untagged | ForEach-Object { $_.addr }) 2500 'mp_gamemode'
-    Write-Host "Sin etiquetas: $($untagged.Count)  respondieron reglas: $($modes.Count)"
-    $modes.GetEnumerator() | Group-Object { if ($_.Value) { $_.Value } else { '(no dice)' } } | ForEach-Object { Write-Host "   $($_.Name): $($_.Count)" }
-    foreach ($u in $untagged) { $m = $modes[$u.addr]; if ($m -match 'versus') { Write-Host "   VERSUS sin etiqueta: $($u.name) | $($u.map) | $($u.players)/$($u.max_players)" } }
-    return
 }
 
 if ($TestRules) {

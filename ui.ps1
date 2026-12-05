@@ -374,13 +374,10 @@ Write-AppLog "=== App abierta (v$AppVersion). Seguir=$([bool]$settings.SteamFoll
 # nunca queda "No responde". Cuando termina, el resultado se procesa en la ventana.
 $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
 foreach ($fn in 'Get-SidHash', 'Get-SteamStatus',
-    'Get-LocalFriends', 'Get-ApiKey', 'Find-L4D2Path', 'Read-VpkIndex', 'Read-VpkFile', 'Export-MapImages', 'Export-Spinner', 'Export-UiArt', 'Get-LobbyJson',
+    'Get-LocalFriends', 'Find-L4D2Path', 'Read-VpkIndex', 'Read-VpkFile', 'Export-MapImages', 'Export-Spinner', 'Export-UiArt', 'Get-LobbyJson',
     'Get-SteamAvatars', 'Get-WorkshopImages', 'Get-InstalledAddonMaps',
     'Install-Update', 'Get-MySteamId', 'Start-LobbyHelper', 'Receive-LobbyHelper') {
     $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry($fn, (Get-Item "function:$fn").Definition)))
-}
-foreach ($v in 'keyFile') {
-    $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry($v, (Get-Variable $v -ValueOnly), '')))
 }
 $pool = [RunspaceFactory]::CreateRunspacePool(1, 4, $iss, $Host)
 $pool.Open()
@@ -1694,7 +1691,6 @@ if ($Screenshot -and $env:L4D2_SHOT_FILTERS) { $script:filtersOpen = $true; $fil
 # Opciones viejas que ya no se muestran (se guardan igual en la config)
 $chkShare = New-Object Windows.Forms.CheckBox
 $chkShare.Checked = [bool]$settings.Share
-$btnKey = New-FlatButton 'API key' $C.CardHi (RGB 74 70 65) 190 26
 
 # ---- Tu grupo (como en los juegos de hoy): un líder y los que lo siguen ----
 # Te unís al grupo de un amigo desde "Unirse a un amigo" y la app te lleva a donde vaya el líder.
@@ -2664,9 +2660,6 @@ $btnSearch.add_Click({
             param($finder, $p, $ping, $big, $valve, $state, $favs, $game)
             $ErrorActionPreference = 'Stop'
             $here = Split-Path -Parent $finder
-            # La app busca igual para todos: solo con Steam (y la última lista buena), nunca con API key,
-            # aunque haya un apikey.txt en la carpeta. Este archivo no existe a propósito.
-            $keyFile = Join-Path $here 'sin-api-key.txt'
             # Cargar solo la parte de busqueda de finder.ps1 (sin abrir otra ventana)
             $src = [IO.File]::ReadAllText($finder)
             $a = $src.IndexOf('# >>> BUSQUEDA'); $b = $src.IndexOf('# <<< BUSQUEDA')
@@ -2693,7 +2686,7 @@ $btnSearch.add_Click({
     })
 
 # ---------------- seguir a un amigo de Steam ----------------
-# El que juega (con API key) transmite en que server/lobby esta; los que siguen solo escuchan (sin key).
+# El que juega transmite en que server/lobby esta; los que siguen solo escuchan.
 $script:me = Get-MySteamId
 
 $script:followLobby = ''
